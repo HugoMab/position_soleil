@@ -1029,28 +1029,36 @@ dernier_10_jours |>
 # Préparation des données
 df_reseau <- reseau |> 
   pivot_longer(
-    cols = -c(date), # Toutes les colonnes sauf dates
+    cols = -date, # Toutes les colonnes sauf dates
     names_to = "Heure", # Nouvelle colonne pour les heures
     values_to = "Quantite") |>   # Valeurs de production horaire
   mutate(
     Heure = as.integer(Heure),
     date = as.Date(date)
-  )
-
-
-# Calcul si alimentation ou injection
-df_reseau <- df_reseau |> 
+  ) |> 
+  # Si des heures sont absentes ou NA, on évite de casser sum()
+  filter(!is.na(Quantite)) |> 
   mutate(type = if_else(Quantite > 0, "alimentation", "injection"))
 
-df_reseau_quot <- df_reseau |> 
-  summarise(quant_quot = sum(Quantite), .by = c(date, type)) |> 
- arrange(type, desc(date)) |> 
-  mutate(id_inverse = row_number(), .by = type)
 
-df_reseau_quot <- subset(df_reseau_quot, id_inverse <= 30)
+# Agrégation quotidienne par date et type
+df_reseau_quot <- df_reseau |> 
+  summarise(quant_quot = sum(Quantite), .by = c(date, type)) 
+
+# 30 dernières dates disponibles
+dates_30j <- df_reseau_quot |> 
+  distinct(date) |> 
+  arrange(desc(date)) |> 
+  slice_head(n = 30)
+  
+# Filtrer sur ces 30 dates et compléter les types manquants avec 0
+df_reseau_30j <- dates_30j |> 
+  crossing(type = c("alimentation", "injection")) |> 
+  left_join(df_reseau_quot, by = c("date", "type")) |> 
+  mutate(quant_quot = replace_na(quant_quot, 0))
 
 # Graphique
-ggplot(df_reseau_quot, aes(x = date, y = quant_quot, fill = type)) +
+ggplot(df_reseau_30j, aes(x = date, y = quant_quot, fill = type)) +
   geom_col(width = 0.7) +
   geom_hline(yintercept = 0, color = "black") +
   scale_fill_manual(values = c(alimentation = "#cd4536", injection = "#579556"), labels = c(alimentation = "Alimentation", injection = "Injection")) +
